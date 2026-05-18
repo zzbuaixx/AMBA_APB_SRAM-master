@@ -1,0 +1,10 @@
+doc/
+sim/csrc
+sim/simv.vdb
+sim/verdiLog
+*.log
+*.rc
+*.do
+*.rmdb
+sim/simv.daidir
+*.vrm

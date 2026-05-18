@@ -1,0 +1,207 @@
+   1: ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+   2: // File Name: apb_scoreboard.sv (Modified for Write/Read separation)
+   3: // Author: Farshad / Enhanced
+   4: // Revision: 0.2
+   5: // Description: Scoreboard file for separating write and read register values
+   6: ///////////////////////////sc/////////////////////////////////////////////////////////////////////////////////////////
+   7: `uvm_analysis_imp_decl(_drv2scb)
+   8: `uvm_analysis_imp_decl(_mntr2scb)
+   9: class apb_scoreboard extends uvm_scoreboard;
+  10:     `uvm_component_utils(apb_scoreboard)
+  11: 
+  12:     apb_seq_item exp_seq_item;
+  13:     apb_seq_item exp_seq_item_q[$];
+  14:     apb_seq_item rcvd_seq_item_q[$];
+  15: 
+  16:     // NEW: Associative arrays to store write and read register values
+  17:     logic [`DATA_WIDTH-1:0] written_regs[logic [`ADDR_WIDTH-1:0]];  // Address -> Written Data
+  18:     logic [`DATA_WIDTH-1:0] read_regs[logic [`ADDR_WIDTH-1:0]];  // Address -> Read Data
+  19: 
+  20:     int write_count = 0;  // Counter for write operations
+  21:     int read_count = 0;  // Counter for read operations
+  22:     int match_count = 0;  // Counter for matching write/read pairs
+  23:     int mismatch_count = 0;  // Counter for mismatching write/read pairs
+  24: 
+  25:     // analysis port declaration
+  26:     uvm_analysis_imp_drv2scb #(apb_seq_item, apb_scoreboard) ap_drv2scb;
+  27:     uvm_analysis_imp_mntr2scb #(apb_seq_item, apb_scoreboard) ap_mntr2scb;
+  28: 
+  29:     // constructor function
+  30:     function new(string name = "apb_scoreboard", uvm_component parent);
+  31:         super.new(name, parent);
+  32:         ap_drv2scb  = new("ap_drv2scb", this);
+  33:         ap_mntr2scb = new("ap_mntr2scb", this);
+  34:     endfunction : new
+  35: 
+  36:     // build_phase
+  37:     virtual function void build_phase(uvm_phase phase);
+  38:         super.build_phase(phase);
+  39:     endfunction : build_phase
+  40: 
+  41:     // connect_phase
+  42:     virtual function void connect_phase(uvm_phase phase);
+  43:         super.connect_phase(phase);
+  44:     endfunction : connect_phase
+  45: 
+  46:     // run_phase
+  47:     virtual task run_phase(uvm_phase phase);
+  48:         super.run_phase(phase);
+  49: 
+  50:         // Optional: Periodically print statistics
+  51:         fork
+  52:             forever begin
+  53:                 #1us;
+  54:                 print_statistics();
+  55:             end
+  56:         join_none
+  57:     endtask : run_phase
+  58: 
+  59:     // driver to scoreboard write function
+  60:     function void write_drv2scb(apb_seq_item item);
+  61:         `uvm_info("SCB_DRV", $sformatf("Seq_item written from driver: \n"), UVM_MEDIUM)
+  62:         item.print();
+  63:         if(item.op_type == WRITE)
+  64:         begin
+  65:             written_regs[item.ADDR] = item.ADDR;
+  66:             write_count++;
+  67:             `uvm_info("SCB_WR_EXP", $sformatf("EXP WRITE :ADDR= 0x%h Data=0x%h \n",item.ADDR,item.DATA), UVM_MEDIUM)
+  68:         end
+  69:         // Push the expected seq_item in queue
+  70:         exp_seq_item_q.push_back(item);
+  71:     endfunction : write_drv2scb
+  72: 
+  73:     // monitor to scoreboard write function
+  74:     function void write_mntr2scb(apb_seq_item item);
+  75:         `uvm_info("SCB_MNTR", $sformatf("Seq_item written from monitor: \n"), UVM_MEDIUM)
+  76:         item.print();
+  77:         if(item.op_type == READ)
+  78:         begin
+  79:             read_regs[item.ADDR] = item.ADDR;
+  80:             read_count++;
+  81:             if(written_regs.exists(item.ADDR))
+  82:             begin
+  83:                 match_count++;
+  84:                  `uvm_info("SCB_RD_MATCH", 
+  85:                  $sformatf("READ MATCH: Addr=0x%h Exp=0x%h Got=0x%h \n",
+  86:                  item.ADDR,written_regs[item.ADDR],item.DATA), UVM_MEDIUM)
+  87:             end
+  88:             else
+  89:             begin
+  90:                  mismatch_count++;
+  91:                 `uvm_error("SCB_RD_MISMATCH", 
+  92:                  $sformatf("READ MISMATCH: Addr=0x%h Exp=0x%h Got=0x%h \n",
+  93:                  item.ADDR,written_regs[item.ADDR],item.DATA))
+  94:             end
+  95:         end
+  96:         else
+  97:              `uvm_warning("SCB_RD_UNINIT",
+  98:                          $sformatf("READ UNINIT ADDR: Addr=0x%h Got=0x%h",
+  99:                                    item.ADDR, item.DATA))
+ 100: 
+ 101:         // Push captured seq_item into queue
+ 102:         rcvd_seq_item_q.push_back(item);
+ 103: 
+ 104:         // NEW: Separate write and read operations
+ 105:        // compare_and_track_register(item);
+ 106:     endfunction : write_mntr2scb
+ 107: 
+ 108:     // NEW: Track register values for writes and reads
+ 109:     function void compare_and_track_register(input apb_seq_item item);
+ 110:         if (item.op_type == 1) begin  // WRITE operation (op_type = 1)
+ 111:             written_regs[item.ADDR] = item.DATA;
+ 112:             write_count++;
+ 113:             `uvm_info("SCB_WR", $sformatf("WRITE: Addr=0x%h, Data=0x%h (Total Writes=%0d)",
+ 114:                                           item.ADDR, item.DATA, write_count), UVM_MEDIUM)
+ 115:         end
+ 116:         else begin  // READ operation (op_type = 0)
+ 117:             read_regs[item.ADDR] = item.DATA;
+ 118:             read_count++;
+ 119: 
+ 120:             
+ 121:             if (written_regs.exists(item.ADDR)) begin
+ 122:                 if (read_regs[item.ADDR] == written_regs[item.ADDR]) begin
+ 123:                     match_count++;
+ 124:                     `uvm_info(
+ 125:                         "SCB_RD",
+ 126:                         $sformatf(
+ 127:                             "READ MATCH: Addr=0x%h, Expected=0x%h, Got=0x%h (Total Matches=%0d)",
+ 128:                             item.ADDR, written_regs[item.ADDR], read_regs[item.ADDR], match_count),
+ 129:                         UVM_MEDIUM)
+ 130:                 end
+ 131:                 else begin
+ 132:                     mismatch_count++;
+ 133:                     `uvm_error("SCB_RD", $sformatf(
+ 134:                                "READ MISMATCH: Addr=0x%h, Expected=0x%h, Got=0x%h (Total Mismatches=%0d)",
+ 135:                                item.ADDR,
+ 136:                                written_regs[item.ADDR],
+ 137:                                read_regs[item.ADDR],
+ 138:                                mismatch_count
+ 139:                                ))
+ 140:                 end
+ 141:             end
+ 142:             else begin
+ 143:                 `uvm_warning("SCB_RD", $sformatf(
+ 144:                              "READ from uninitialized address: Addr=0x%h, Data=0x%h",
+ 145:                              item.ADDR,
+ 146:                              read_regs[item.ADDR]
+ 147:                              ))
+ 148:             end
+ 149:         end
+ 150:     endfunction : compare_and_track_register
+ 151: 
+ 152:     // Print current statistics
+ 153:     function void print_statistics();
+ 154:         `uvm_info("SCB_STAT", $sformatf(
+ 155:                   "=== Scoreboard Statistics ===\nTotal Writes: %0d\nTotal Reads: %0d\nMatching Pairs: %0d\nMismatching Pairs: %0d",
+ 156:                   write_count,
+ 157:                   read_count,
+ 158:                   match_count,
+ 159:                   mismatch_count
+ 160:                   ), UVM_LOW)
+ 161:     endfunction : print_statistics
+ 162: 
+ 163:     // Final report at end of test
+ 164:     virtual function void report_phase(uvm_phase phase);
+ 165:         super.report_phase(phase);
+ 166:         `uvm_info("SCB_FINAL", $sformatf(
+ 167:                   "=== Final Scoreboard Report ===\nTotal Writes: %0d\nTotal Reads: %0d\nMatching Pairs: %0d\nMismatching Pairs: %0d",
+ 168:                   write_count,
+ 169:                   read_count,
+ 170:                   match_count,
+ 171:                   mismatch_count
+ 172:                   ), UVM_HIGH)
+ 173: 
+ 174:         if (mismatch_count == 0 && write_count > 0 && read_count > 0) begin
+ 175:             `uvm_info("SCB_RESULT", "TEST PASSED - All write/read pairs matched!", UVM_HIGH)
+ 176:         end
+ 177:         else if (mismatch_count > 0) begin
+ 178:             `uvm_error("SCB_RESULT", "TEST FAILED - Mismatches detected!")
+ 179:         end
+ 180:     endfunction : report_phase
+ 181: 
+ 182:     // Compare packets (kept for backward compatibility)
+ 183:     function void compare_pkt(input apb_seq_item exp_pkt, apb_seq_item rcvd_pkt);
+ 184:         if (exp_pkt.ADDR == rcvd_pkt.ADDR) begin
+ 185:             if (exp_pkt.DATA != rcvd_pkt.DATA) begin
+ 186:                 `uvm_error("DATA MISMATCH ERROR",
+ 187:                            $sformatf(
+ 188:                                "SCB:: For ADDR: %0h Expecting DATA:%0h but Received DATA: %0h",
+ 189:                                exp_pkt.ADDR, exp_pkt.DATA, rcvd_pkt.DATA))
+ 190:             end
+ 191:         end
+ 192:         else begin
+ 193:             `uvm_error("ADDR MISMATCH ERROR", $sformatf(
+ 194:                        "SCB:: Expected ADDR:%0h But received ADDR: %0h", exp_pkt.ADDR, rcvd_pkt.ADDR
+ 195:                        ))
+ 196:         end
+ 197:     endfunction : compare_pkt
+ 198: 
+ 199:     // Construct expected data pkt
+ 200:     function void construct_nd_push_exp_pkt(input reg [`ADDR_WIDTH-1:0] ADDR,
+ 201:                                             input reg [`DATA_WIDTH-1:0] DATA);
+ 202:         exp_seq_item = apb_seq_item::type_id::create("exp_seq_item");
+ 203:         exp_seq_item.ADDR = ADDR;
+ 204:         exp_seq_item.DATA = DATA;
+ 205:         exp_seq_item_q.push_back(exp_seq_item);
+ 206:     endfunction : construct_nd_push_exp_pkt
+ 207: endclass : apb_scoreboard
